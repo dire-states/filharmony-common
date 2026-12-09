@@ -1,0 +1,11 @@
+filharmony-common
+Copyright (c) 2026 The filharmony authors
+
+Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE) or
+the MIT license (LICENSE-MIT), at your option.
+
+The package `election` is ported from Lotus (https://github.com/filecoin-project/lotus,
+commit 7b87bd61d: chain/types/electionproof.go, chain/types/blockheader.go,
+chain/types/tipset.go, chain/rand/rand.go), and its golden test files in
+election/testdata come from there too. Lotus is Copyright Protocol Labs, Inc.
+and dual-licensed under the MIT license and the Apache License, Version 2.0.

@@ -1,0 +1,30 @@
+# fhctl configuration. Copy to common/run/ctl.toml (git-ignored).
+# Relative paths resolve against this file's directory; the token paths below
+# point at the shared <root>/filharmony/run/tokens/ of the usual layout.
+# Token files must be mode 0600. Every [assembly.*] entry is optional: absent
+# means "not configured".
+
+state_dir = "state"           # tool cache
+
+[assembly.node]               # for the chain views (node_status, miner_info, miner_deadlines)
+api_url = "http://127.0.0.1:1234/rpc/v1"
+token_file = "../../run/tokens/node"
+network = "dragonfly"
+network_version = 29
+
+[assembly.miner]
+actor = ""                    # t0…, set once the admin sealer created the miner
+
+[assembly.wdpost]
+url = "http://127.0.0.1:8701"   # http:// to another host needs https, or allow_lan_http = true for a private address
+token_file = "../../run/tokens/wdpost"
+
+[assembly.winpost]
+url = "http://127.0.0.1:8702"
+token_file = "../../run/tokens/winpost"
+
+[[assembly.sealer]]
+name = "host1"
+url = "http://127.0.0.1:8711"
+token_file = "../../run/tokens/sealer-host1"
+
