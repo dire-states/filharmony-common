@@ -213,3 +213,24 @@ func TestPushNeedsFeeCap(t *testing.T) {
 		t.Fatalf("pushed without a fee cap: %v", err)
 	}
 }
+
+// With FollowSyncState a chain that lags the clock is fine as long as the
+// node isn't syncing, and a syncing node is still refused.
+func TestCheckNodeFollowingSyncState(t *testing.T) {
+	ctx := context.Background()
+	f := testchain.New(t)
+	ch := newTestChain(f, address.Undef)
+	ch.FollowSyncState = true
+	f.Lock()
+	f.HeadAge = 10 * time.Hour
+	f.Unlock()
+	if _, err := ch.CheckNode(ctx); err != nil {
+		t.Fatalf("catch-up refused: %v", err)
+	}
+	f.Lock()
+	f.Syncs = []lotus.ActiveSync{{Stage: lotus.SyncMessages, Target: &lotus.TipSet{Height: f.Height + 50}}}
+	f.Unlock()
+	if _, err := ch.CheckNode(ctx); err == nil {
+		t.Fatal("syncing node accepted")
+	}
+}

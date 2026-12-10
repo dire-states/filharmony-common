@@ -97,6 +97,13 @@ type Node struct {
 	// NetworkVersion is the version the actor params are built for. Writes
 	// are refused on any other, so an upgrade can't make us send stale params.
 	NetworkVersion network.Version `toml:"network_version"`
+	// FollowSyncState makes "is the node synced" a question to the node (is
+	// it still syncing) instead of a comparison of its head with the clock.
+	// For a private network whose only block producers can pause: its chain
+	// then lags the clock for hours while it catches up, and every write
+	// would be refused meanwhile. Not for a public network, where a head
+	// behind the clock means this node is behind.
+	FollowSyncState bool `toml:"follow_sync_state"`
 }
 
 // Check validates the section and resolves its token path against base. It

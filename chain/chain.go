@@ -50,6 +50,9 @@ type Chain struct {
 	// Methods narrows the miner actor methods this daemon may send to the
 	// ones it needs; nil allows every method the assembly uses (minerMethods).
 	Methods []abi.MethodNum
+	// FollowSyncState makes CheckNode ask the node whether it is syncing
+	// instead of comparing its head with the clock (config.Node).
+	FollowSyncState bool
 
 	mu    sync.Mutex
 	actor address.Address
@@ -67,7 +70,7 @@ func New(n config.Node, w config.Wait, actor address.Address) (*Chain, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Chain{Node: node, Network: n.Network, Version: n.NetworkVersion, WaitTimeout: timeout, Confidence: w.Confidence, Now: time.Now, actor: actor}, nil
+	return &Chain{Node: node, Network: n.Network, Version: n.NetworkVersion, WaitTimeout: timeout, Confidence: w.Confidence, Now: time.Now, FollowSyncState: n.FollowSyncState, actor: actor}, nil
 }
 
 // SetActor records our miner actor once it exists (miner_create).
@@ -116,8 +119,12 @@ type Result struct {
 }
 
 // CheckNode verifies the node is on the configured network and version, and
-// synced: its head is at most MaxHeadAge behind the clock.
+// synced: its head is at most MaxHeadAge behind the clock, or with
+// FollowSyncState, the node says it is not syncing (CheckNodeForPoSt).
 func (c *Chain) CheckNode(ctx context.Context) (*lotus.TipSet, error) {
+	if c.FollowSyncState {
+		return c.CheckNodeForPoSt(ctx)
+	}
 	ts, err := c.CheckNetwork(ctx)
 	if err != nil {
 		return nil, err
