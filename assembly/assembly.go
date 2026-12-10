@@ -5,7 +5,10 @@
 // Naming: wdpost tools are exposed as wdpost_<tool>, winpost tools as
 // winpost_<tool>. Sealer tools keep their names and gain a "sealer" argument,
 // optional when only one sealer has the tool; sector_list and job_list
-// without it aggregate across sealers.
+// without it aggregate across sealers. A NI sealer (nisealer) is listed as a
+// sealer too: its ni_sector_list, ni_sector_status and ni_job_* tools also
+// answer as sector_list, sector_status and job_*, and its aggregated rows
+// carry "ni": true.
 package assembly
 
 import (
@@ -298,6 +301,28 @@ func (a *Assembly) Tools() []Tool {
 			order = append(order, t.Name)
 		}
 	}
+	// A NI sealer serves the aliased tools under their ni_ names: it is listed
+	// as one more sealer of the plain tool (created from the ni_ tool when no
+	// other sealer has it).
+	for _, n := range a.names {
+		ts := a.remote["sealer:"+n]
+		for _, base := range niAliasOrder {
+			if hasTool(ts, base) {
+				continue
+			}
+			i := slices.IndexFunc(ts, func(t control.Tool) bool { return t.Name == niAliases[base] })
+			if i < 0 {
+				continue
+			}
+			if st, ok := byName[base]; ok {
+				st.Sealers = append(st.Sealers, n)
+				continue
+			}
+			t := ts[i]
+			byName[base] = &Tool{Name: base, Title: t.Title, Desc: t.Desc, Kind: t.Kind, Destructive: destructive(t), InputSchema: t.InputSchema, Component: "sealer", Sealers: []string{n}}
+			order = append(order, base)
+		}
+	}
 	unknown := a.unknownSealersLocked()
 	for _, name := range order {
 		t := byName[name]
@@ -317,6 +342,38 @@ var destructiveNames = map[string]bool{
 
 func destructive(t control.Tool) bool {
 	return t.Destructive || (t.Kind != control.Read && destructiveNames[t.Name])
+}
+
+// niAliases are sealer tools that a NI sealer (nisealer) serves under another
+// name. A call for the plain name that goes to a sealer without it, but with
+// the ni_ tool, is sent to the ni_ tool; aggregated rows from it carry
+// "ni": true. Creating and removing sectors are not aliased: they mean
+// different things there.
+var niAliases = map[string]string{
+	"sector_list": "ni_sector_list", "sector_status": "ni_sector_status",
+	"job_list": "ni_job_list", "job_status": "ni_job_status", "job_wait": "ni_job_wait", "job_cancel": "ni_job_cancel",
+}
+
+var niAliasOrder = []string{"sector_list", "sector_status", "job_list", "job_status", "job_wait", "job_cancel"}
+
+func hasTool(ts []control.Tool, name string) bool {
+	return slices.ContainsFunc(ts, func(t control.Tool) bool { return t.Name == name })
+}
+
+// toolFor is the name sealer n serves tool name under: its ni_ alias when n
+// has only that, else name. Call it with a.mu held.
+func (a *Assembly) toolForLocked(n, name string) string {
+	ts := a.remote["sealer:"+n]
+	if alias, ok := niAliases[name]; ok && !hasTool(ts, name) && hasTool(ts, alias) {
+		return alias
+	}
+	return name
+}
+
+func (a *Assembly) toolFor(n, name string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.toolForLocked(n, name)
 }
 
 // aggregateTimeout bounds an aggregated call; both aggregates only list.
@@ -418,7 +475,7 @@ func (a *Assembly) callSealer(ctx context.Context, name string, raw json.RawMess
 	a.mu.Lock()
 	unknown := a.unknownSealersLocked()
 	for _, n := range a.names {
-		if slices.ContainsFunc(a.remote["sealer:"+n], func(t control.Tool) bool { return t.Name == name }) {
+		if hasTool(a.remote["sealer:"+n], a.toolForLocked(n, name)) {
 			have = append(have, n)
 		}
 	}
@@ -429,7 +486,7 @@ func (a *Assembly) callSealer(ctx context.Context, name string, raw json.RawMess
 		if !ok {
 			return nil, &control.NotConfiguredError{Component: "sealer " + pick}
 		}
-		return c.Call(ctx, name, args)
+		return c.Call(ctx, a.toolFor(pick, name), args)
 	}
 	switch {
 	case len(a.names) == 0:
@@ -437,11 +494,11 @@ func (a *Assembly) callSealer(ctx context.Context, name string, raw json.RawMess
 	case aggregates[name]:
 		return a.aggregate(ctx, name, args)
 	case len(a.names) == 1:
-		return a.sealers[a.names[0]].Call(ctx, name, args)
+		return a.sealers[a.names[0]].Call(ctx, a.toolFor(a.names[0], name), args)
 	case unknown:
 		return nil, fmt.Errorf("pass sealer (%s): not every sealer's tools are known yet", strings.Join(a.names, ", "))
 	case len(have) == 1:
-		return a.sealers[have[0]].Call(ctx, name, args)
+		return a.sealers[have[0]].Call(ctx, a.toolFor(have[0], name), args)
 	case len(have) == 0:
 		return nil, fmt.Errorf("unknown tool %s (no reachable or cached sealer has it)", name)
 	}
@@ -464,6 +521,7 @@ type Aggregated struct {
 func (a *Assembly) aggregate(ctx context.Context, name string, args map[string]any) (*Aggregated, error) {
 	type got struct {
 		sealer string
+		ni     bool
 		rows   []map[string]any
 		err    error
 	}
@@ -472,13 +530,14 @@ func (a *Assembly) aggregate(ctx context.Context, name string, args map[string]a
 	defer cancel()
 	ch := make(chan got, len(a.names))
 	for _, n := range a.names {
+		tool := a.toolFor(n, name)
 		go func() {
-			raw, err := a.sealers[n].Call(ctx, name, args)
+			raw, err := a.sealers[n].Call(ctx, tool, args)
 			var rows []map[string]any
 			if err == nil {
 				err = json.Unmarshal(raw, &rows)
 			}
-			ch <- got{n, rows, err}
+			ch <- got{n, tool != name, rows, err}
 		}()
 	}
 	out := &Aggregated{Rows: []map[string]any{}}
@@ -490,6 +549,9 @@ func (a *Assembly) aggregate(ctx context.Context, name string, args map[string]a
 		}
 		for _, r := range g.rows {
 			r["sealer"] = g.sealer
+			if g.ni {
+				r["ni"] = true
+			}
 			out.Rows = append(out.Rows, r)
 		}
 	}
