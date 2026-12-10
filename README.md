@@ -2,7 +2,7 @@
 
 > **Experimental.** Built for a private test network. Not audited. It can lose funds and sectors, and nothing about its interfaces is stable. Do not use it on mainnet.
 
-The shared Go library of the filharmony miner assembly, and the `fhctl` CLI. It is the only thing the other repos import from each other, through `replace filharmony/common => ../common` in their `go.mod`: the repos must be checked out next to each other (see the layout in the `filharmony` repo's README).
+The shared Go library of the filharmony miner assembly, and the `fhctl` CLI. It is the only thing the other repos import from each other, through `replace github.com/dire-states/filharmony-common => ../common` in their `go.mod`: the repos must be checked out next to each other (see the layout in the `filharmony` repo's README).
 
 The assembly is several independent daemons, each in its own repo next to this one:
 
