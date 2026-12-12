@@ -27,7 +27,7 @@ The proving work is done by the fm-* binaries from `../../filosophy`.
 | `config` | Strict TOML loading, path resolution, the `[node]`, `[wait]` and `[control]` sections |
 | `chain` | Node checks, push/wait/resume, the target allowlist (the methods a daemon needs on our actor, or the power actor for CreateMiner; never anything else, and never a method that changes the actor's owner, worker or beneficiary) |
 | `store` | Atomic JSON files, JSON line logs, the per-state-dir flock |
-| `runner` | Runs fm-* binaries and keeps a job record per run |
+| `runner` | Runs fm-* binaries and keeps a job record per run. `[tasks] env` in a daemon's config (`config.Tasks`) adds variables to their environment |
 | `post` | Sector lookup across sector dirs, PoSt proof decoding, the head watcher, duty switches |
 | `control` | Control protocol v1, server and client |
 | `testchain` | A fake Lotus node for every repo's tests |

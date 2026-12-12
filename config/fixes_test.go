@@ -42,3 +42,24 @@ func TestReadTokenChecksTheMode(t *testing.T) {
 		t.Fatal("missing token accepted")
 	}
 }
+
+func TestTasksEnv(t *testing.T) {
+	ok := Tasks{Env: map[string]string{"CUDA_VISIBLE_DEVICES": "0", "BELLMAN_NO_GPU": "1"}}
+	if err := ok.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if k := ok.EnvKeys(); len(k) != 2 || k[0] != "BELLMAN_NO_GPU" || k[1] != "CUDA_VISIBLE_DEVICES" {
+		t.Fatalf("keys: %v", k)
+	}
+	if err := (&Tasks{}).Check(); err != nil {
+		t.Fatalf("empty section: %v", err)
+	}
+	for _, env := range []map[string]string{
+		{"A=B": "1"}, {"": "1"}, {"1X": "1"}, {"X": "a\x00b"},
+		{"FIL_PROOFS_PARAMETER_CACHE": "/p"}, {"FIL_PROOFS_PARENT_CACHE": "/p"},
+	} {
+		if err := (&Tasks{Env: env}).Check(); err == nil {
+			t.Fatalf("%v accepted", env)
+		}
+	}
+}

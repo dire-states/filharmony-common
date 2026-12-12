@@ -9,7 +9,7 @@ state_dir = "state"           # tool cache
 [assembly.node]               # for the chain views (node_status, miner_info, miner_deadlines)
 api_url = "http://127.0.0.1:1234/rpc/v1"
 token_file = "../../run/tokens/node"
-network = "dragonfly"
+network = "dragonfly"           # "calibrationnet" for calibnet
 network_version = 29
 
 [assembly.miner]

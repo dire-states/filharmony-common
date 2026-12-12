@@ -192,3 +192,42 @@ func TestStartFailureIsRecorded(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// SetEnv's variables reach the task over the daemon's own, and never replace
+// the two caches the runner sets.
+func TestSetEnv(t *testing.T) {
+	t.Setenv("FH_FROM_DAEMON", "daemon")
+	t.Setenv("FH_BOTH", "daemon")
+	r, bin := newTestRunner(t)
+	r.SetEnv(map[string]string{"FH_BOTH": "config", "FH_FROM_CONFIG": "1", "FIL_PROOFS_PARAMETER_CACHE": "/elsewhere"})
+	fakeTask(t, bin, "fm-env", `cat >/dev/null
+printf '{"ok":true,"got":"%s %s %s %s"}\n' "$FH_FROM_DAEMON" "$FH_BOTH" "$FH_FROM_CONFIG" "$FIL_PROOFS_PARAMETER_CACHE"
+`)
+	j, err := r.Run(context.Background(), "fm-env", nil, map[string]int{}, PrioPoSt)
+	if err != nil || j.State != Done || string(j.Result) != `{"ok":true,"got":"daemon config 1 /params"}` {
+		t.Fatalf("%+v %v (%s)", j, err, j.StderrTail)
+	}
+}
+
+// A task that says in its log that it worked without the GPU is recorded as
+// such, although it succeeded; tasks log warnings by default.
+func TestGPUFallbackIsRecorded(t *testing.T) {
+	r, bin := newTestRunner(t)
+	fakeTask(t, bin, "fm-fallback", `cat >/dev/null
+[ "$RUST_LOG" = warn ] || exit 5
+echo '2026-01-01T00:00:00 WARN bellperson::gpu::locks > Cannot instantiate GPU Multiexp kernel! Error: no kernel image' >&2
+echo '{"ok":true}'
+`)
+	fakeTask(t, bin, "fm-fine", `cat >/dev/null; echo "some other warning" >&2; echo '{"ok":true}'`)
+	ctx := context.Background()
+	j, err := r.Run(ctx, "fm-fallback", nil, map[string]int{}, PrioPoSt)
+	if err != nil || j.State != Done || !strings.HasPrefix(j.GPUFallback, "Cannot instantiate GPU Multiexp kernel") {
+		t.Fatalf("%+v %v", j, err)
+	}
+	if got, _ := r.Get(j.ID); got.GPUFallback == "" {
+		t.Fatal("not in the saved record")
+	}
+	if j, _ = r.Run(ctx, "fm-fine", nil, map[string]int{}, PrioPoSt); j.State != Done || j.GPUFallback != "" {
+		t.Fatalf("%+v", j)
+	}
+}

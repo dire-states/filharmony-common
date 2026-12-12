@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -55,6 +56,9 @@ type Job struct {
 	Result     json.RawMessage `json:"result,omitempty"`
 	Error      *TaskError      `json:"error,omitempty"`
 	StderrTail string          `json:"stderr_tail,omitempty"`
+	// GPUFallback is the proofs library's own warning that it could not use
+	// the GPU and worked on the CPU instead: the proof is good, only slow.
+	GPUFallback string `json:"gpu_fallback,omitempty"`
 	// Pid is the task process (and its process group) while the job runs.
 	Pid int `json:"pid,omitempty"`
 }
@@ -96,7 +100,9 @@ func New(binDir, paramsDir, parentsDir, jobsDir string) (*Runner, error) {
 	}
 	return &Runner{
 		binDir: binDir,
-		env: append(os.Environ(),
+		// The tasks log warnings unless told otherwise: without RUST_LOG the
+		// proofs library says nothing, not even that it fell back to the CPU.
+		env: append(append([]string{"RUST_LOG=warn"}, os.Environ()...),
 			"FIL_PROOFS_PARAMETER_CACHE="+paramsDir,
 			"FIL_PROOFS_PARENT_CACHE="+parentsDir,
 		),
@@ -105,6 +111,24 @@ func New(binDir, paramsDir, parentsDir, jobsDir string) (*Runner, error) {
 		cancels:  map[string]context.CancelFunc{},
 		finished: map[string]chan struct{}{},
 	}, nil
+}
+
+// SetEnv adds variables to the tasks' environment, over the daemon's own
+// (config.Tasks). The parameter and parent cache stay as New set them. Call it
+// before the first task runs.
+func (r *Runner) SetEnv(env map[string]string) {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	// Later entries win in os/exec: keep the two caches last.
+	n := len(r.env) - 2
+	merged := append([]string{}, r.env[:n]...)
+	for _, k := range keys {
+		merged = append(merged, k+"="+env[k])
+	}
+	r.env = append(merged, r.env[n:]...)
 }
 
 func newJobID() string {
@@ -269,7 +293,36 @@ func (r *Runner) exec(ctx context.Context, j *Job, req any, prio int) error {
 		// Wait reports a killed process, not why it was killed.
 		runErr = err
 	}
+	j.GPUFallback = gpuFallback(stderrPath)
 	return r.finish(j, stdout.Bytes(), tailFile(stderrPath, 4096), runErr)
+}
+
+// gpuFallbackMarks are what the proofs library logs (at warn level) when a
+// GPU build carries on without the GPU.
+var gpuFallbackMarks = []string{"falling back to CPU", "Cannot instantiate GPU", "no GPU found"}
+
+// gpuFallback returns the first line of a task's log that says the GPU was
+// not used, shortened, or "".
+func gpuFallback(logPath string) string {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(io.LimitReader(f, 16<<20))
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		for _, m := range gpuFallbackMarks {
+			if i := strings.Index(line, m); i >= 0 {
+				if line = line[i:]; len(line) > 300 {
+					line = line[:300]
+				}
+				return line
+			}
+		}
+	}
+	return ""
 }
 
 // finish records the outcome of a task run from its stdout envelope.

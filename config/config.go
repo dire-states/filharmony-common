@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -134,6 +136,43 @@ func (n *Node) Client() (*lotus.Client, error) {
 		return nil, err
 	}
 	return lotus.NewClient(n.APIURL, token), nil
+}
+
+// Tasks is the optional [tasks] section of a daemon that runs fm-* binaries.
+type Tasks struct {
+	// Env is added to the environment of every task, over what the daemon
+	// itself was started with: the place for the proofs library's settings
+	// (CUDA_VISIBLE_DEVICES, FIL_PROOFS_USE_GPU_TREE_BUILDER, BELLMAN_NO_GPU,
+	// TMPDIR, ...), so they don't depend on the shell that started the daemon.
+	Env map[string]string `toml:"env"`
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Check validates the section. The parameter and parent cache are refused
+// here: they are set from the storage section.
+func (t *Tasks) Check() error {
+	for k, v := range t.Env {
+		switch {
+		case !envName.MatchString(k):
+			return fmt.Errorf("tasks.env: %q is not a variable name", k)
+		case k == "FIL_PROOFS_PARAMETER_CACHE" || k == "FIL_PROOFS_PARENT_CACHE":
+			return fmt.Errorf("tasks.env: %s is set from [storage] (params_dir, parents_dir)", k)
+		case strings.ContainsRune(v, 0):
+			return fmt.Errorf("tasks.env: the value of %s has a NUL byte", k)
+		}
+	}
+	return nil
+}
+
+// EnvKeys lists the variables of Env, sorted: what a status shows of them.
+func (t *Tasks) EnvKeys() []string {
+	keys := make([]string, 0, len(t.Env))
+	for k := range t.Env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // Wait controls how long a write waits for its message to land.
